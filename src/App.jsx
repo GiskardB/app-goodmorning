@@ -38,6 +38,7 @@ import ProfileScreen from './components/profile/ProfileScreen';
 import { adaptWorkoutToReadiness } from './utils/workoutAdaptation';
 import { getReadinessLevel } from './utils/calculations';
 import { createCoach, runMilestone, isHoldExercise, COACH_SHOW_SECONDS } from './utils/coach';
+import { heartRateMonitor, hrProfile, hrZone, hrReserve, HR_ZONES, createHrAccumulator, hrCovers, loadLabel, DEFAULT_HR_REST } from './utils/heartRate';
 import { DISCLAIMER_TITLE, DISCLAIMER_INTRO, DISCLAIMER_POINTS } from './utils/disclaimer';
 
 // Day to focus mapping (from GUIDA_MAPPATURA_WARMUP_COOLDOWN.md)
@@ -352,6 +353,90 @@ const IntensityBars = ({ level = 0, className = '' }) => (
     ))}
   </span>
 );
+// Battito in diretta: valore e zona, oppure pulsante per collegare smart band, orologio o fascia
+const HeartChip = ({ hr, profile, dark = false, onConnect }) => {
+  if (!hr || hr.status === 'unsupported') return null;
+  const base = dark ? 'bg-white/15 text-white' : 'bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border)]';
+  if (hr.status === 'connected' && hr.bpm) {
+    const zone = hrZone(hr.bpm, profile);
+    return (
+      <div className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold ${base}`} role="status" aria-label={`Battito ${hr.bpm}, intensità ${zone.label}`}>
+        <span style={{ color: zone.color }} aria-hidden="true">♥</span>
+        <span>{hr.bpm}</span>
+        <span className="text-[10px] font-medium opacity-80">{zone.label}</span>
+      </div>
+    );
+  }
+  const busy = hr.status === 'connecting' || hr.status === 'reconnecting';
+  const label = hr.status === 'connecting' ? 'Collegamento…' : hr.status === 'reconnecting' ? 'Ricollegamento…' : hr.status === 'connected' ? 'In attesa del battito…' : 'Collega battito';
+  return (
+    <button onClick={() => onConnect()} disabled={busy || hr.status === 'connected'} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${base}`}>
+      <span aria-hidden="true">♥</span>{label}
+    </button>
+  );
+};
+
+// Riga di collegamento del sensore prima di iniziare una seduta (o nelle impostazioni)
+const HeartConnectRow = ({ hr, onConnect, onDisconnect, className = '' }) => {
+  if (!hr || hr.status === 'unsupported') return null;
+  const connected = hr.status === 'connected';
+  const busy = hr.status === 'connecting' || hr.status === 'reconnecting';
+  return (
+    <div className={`rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 ${className}`}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium flex items-center gap-1.5">
+            <span className={connected ? 'text-[var(--primary)]' : 'text-[var(--text-muted)]'} aria-hidden="true">♥</span>
+            {connected ? (hr.bpm ? `${hr.bpm} bpm` : 'In attesa del battito…') : busy ? 'Collegamento in corso…' : 'Battito non collegato'}
+          </p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate">
+            {connected ? hr.deviceName : 'Smart band, orologio o fascia cardio'}
+          </p>
+        </div>
+        {connected ? (
+          <button onClick={onDisconnect} className="text-xs font-semibold text-[var(--text-secondary)] flex-shrink-0">Scollega</button>
+        ) : (
+          <button onClick={() => onConnect()} disabled={busy} className="bg-[var(--primary)] text-white text-[11px] font-semibold py-1.5 px-4 rounded-full flex-shrink-0 disabled:opacity-60">
+            COLLEGA
+          </button>
+        )}
+      </div>
+      {hr.status === 'error' && (
+        <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-2">
+          {hr.error}{' '}
+          <button onClick={() => onConnect({ showAll: true })} className="font-semibold text-[var(--primary)]">Mostra tutti i dispositivi</button>
+        </p>
+      )}
+    </div>
+  );
+};
+
+// Riepilogo del battito di una seduta: media, massimo, carico e tempo nelle zone
+const HrSummary = ({ summary, dark = false, className = '' }) => {
+  if (!summary) return null;
+  const total = summary.zoneSeconds.reduce((a, b) => a + b, 0) || 1;
+  const muted = dark ? 'text-white/70' : 'text-[var(--text-muted)]';
+  return (
+    <div className={`${dark ? 'bg-white/10' : 'bg-[var(--surface-hover)]'} rounded-xl p-3 text-left ${className}`}>
+      <p className={`text-[11px] font-semibold uppercase tracking-[0.2em] mb-2 ${muted}`}>Battito cardiaco</p>
+      <div className="grid grid-cols-3 gap-2 text-center mb-3">
+        <div><div className="text-lg font-bold leading-tight">{summary.avg}</div><div className={`text-[10px] ${muted}`}>bpm medi</div></div>
+        <div><div className="text-lg font-bold leading-tight">{summary.max}</div><div className={`text-[10px] ${muted}`}>bpm massimi</div></div>
+        <div><div className="text-lg font-bold leading-tight">{summary.load}</div><div className={`text-[10px] ${muted}`}>carico {loadLabel(summary.load)}</div></div>
+      </div>
+      <div className="flex h-2 rounded-full overflow-hidden mb-1.5" role="img" aria-label="Tempo nelle zone di intensità">
+        {HR_ZONES.map((z, i) => summary.zoneSeconds[i] > 0 && (
+          <div key={z.id} style={{ width: `${(summary.zoneSeconds[i] / total) * 100}%`, background: z.color }} />
+        ))}
+      </div>
+      <div className={`flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] ${muted}`}>
+        {HR_ZONES.map((z, i) => summary.zoneSeconds[i] >= 30 && (
+          <span key={z.id}><span style={{ color: z.color }}>●</span> {z.label} {Math.round(summary.zoneSeconds[i] / 60)}′</span>
+        ))}
+      </div>
+    </div>
+  );
+};
 const speakTreadmillSegment = (seg) => `${seg.activity}, ${seg.speed} chilometri orari${seg.incline ? `, pendenza ${seg.incline} per cento` : ''}`;
 
 // Difficulty scale (1-5) shared by exercises and workouts
@@ -449,6 +534,14 @@ function AppContent() {
   const [countdownEnabled, setCountdownEnabled] = useState(true);
   // Coach motivazionale: poche frasi nei momenti chiave (interruttore, messaggio a schermo, frase finale)
   const [coachEnabled, setCoachEnabled] = useState(true);
+  // Battito cardiaco da smart band/orologio/fascia (Web Bluetooth)
+  const [hr, setHr] = useState(() => heartRateMonitor.snapshot());
+  const [hrRestSetting, setHrRestSetting] = useState(null);   // battito a riposo inserito dall'utente
+  const [hrMaxSetting, setHrMaxSetting] = useState(null);     // battito massimo inserito dall'utente
+  const hrAccRef = useRef(null);       // accumulatore della seduta in corso
+  const hrProfileRef = useRef(null);
+  const hrHighRef = useRef(0);         // secondi consecutivi vicino al massimo
+  const hrWarnAtRef = useRef(0);
   const [coachMessage, setCoachMessage] = useState(null); // { text, id }
   const [coachEndText, setCoachEndText] = useState(null);
   const coachRef = useRef(null);
@@ -854,6 +947,8 @@ function AppContent() {
         setTreadmillIncline(typeof savedTreadmillIncline === 'boolean' ? savedTreadmillIncline : null);
         const savedCoachEnabled = await getSetting('coachEnabled');
         setCoachEnabled(savedCoachEnabled !== undefined ? savedCoachEnabled : true);
+        setHrRestSetting((await getSetting('hrRest')) || null);
+        setHrMaxSetting((await getSetting('hrMax')) || null);
 
         // Apply settings (use defaults if not set)
         setVoiceEnabled(savedVoiceEnabled !== undefined ? savedVoiceEnabled : true);
@@ -1343,14 +1438,15 @@ function AppContent() {
             treadmillSessionToSave.week,
             treadmillSessionToSave.sessionIndex ?? 0
           )?.name || null,
-          { startedAt: treadmillSessionToSave.startedAt }
+          { startedAt: treadmillSessionToSave.startedAt, hr: treadmillSessionToSave.hr || null }
         );
         const updated = await getTreadmillSessions();
         setTreadmillCompletedSessions(updated);
         setTreadmillNotice({
           kind: treadmillSessionToSave.completed !== false ? 'completed' : 'partial',
           duration: treadmillSessionToSave.duration,
-          distance: treadmillSessionToSave.distance || 0
+          distance: treadmillSessionToSave.distance || 0,
+          hr: treadmillSessionToSave.hr || null
         });
         setTreadmillSessionToSave(null);
       };
@@ -1394,6 +1490,7 @@ function AppContent() {
       setTreadmillSessionToSave({
         ...treadmillSelRef.current,
         startedAt: treadmillStartedAtRef.current,
+        hr: hrAccRef.current?.summary() || null,
         duration: elapsed,
         calories: treadmillCaloriesRef.current,
         distance: treadmillDistanceRef.current,
@@ -1420,7 +1517,8 @@ function AppContent() {
       updatedAt: new Date().toISOString(),
       duration: treadmillElapsedRef.current,
       calories: treadmillCaloriesRef.current,
-      distance: treadmillDistanceRef.current
+      distance: treadmillDistanceRef.current,
+      hr: hrAccRef.current?.summary() || null
     }).catch(() => {});
   }, []);
 
@@ -1463,7 +1561,7 @@ function AppContent() {
           cp.distance || 0,
           false,
           getTreadmillSession(program, cp.week, cp.sessionIndex ?? 0)?.name || null,
-          { startedAt: cp.startedAt, date: cp.updatedAt, recovered: true }
+          { startedAt: cp.startedAt, date: cp.updatedAt, recovered: true, hr: cp.hr || null }
         );
         setTreadmillCompletedSessions(await getTreadmillSessions());
         setTreadmillNotice({ kind: 'recovered', duration: cp.duration, distance: cp.distance || 0 });
@@ -1474,6 +1572,27 @@ function AppContent() {
       }
     })();
   }, [treadmillPrograms, userProfile?.id]);
+
+  // Battito: un campione al secondo mentre una seduta è in corso (non in pausa)
+  const hrSessionRunning = (active && !paused && screen === 'workout') || (treadmillActive && !treadmillPaused);
+  const hrIntervalProgram = treadmillActive && selectedTreadmillProgram?.id === 'hiit_intervals';
+  useEffect(() => {
+    if (!hrSessionRunning || hr.status !== 'connected') return undefined;
+    const interval = setInterval(() => {
+      if (!heartRateMonitor.fresh()) return;
+      const bpm = heartRateMonitor.bpm;
+      hrAccRef.current?.add(bpm);
+      // Sicurezza: battito vicino al massimo per 20 secondi di fila (non negli intervalli intensi, dove è previsto)
+      hrHighRef.current = hrReserve(bpm, hrProfileRef.current) >= 0.9 ? hrHighRef.current + 1 : 0;
+      if (hrHighRef.current === 20 && !hrIntervalProgram && Date.now() - hrWarnAtRef.current > 180000) {
+        hrWarnAtRef.current = Date.now();
+        const text = 'Battito molto alto: rallenta e riprendi fiato.';
+        setCoachMessage({ text, id: Date.now() });
+        audioManager.sayCoach(text);
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [hrSessionRunning, hr.status, hrIntervalProgram]);
 
   // Treadmill workout timer
   useEffect(() => {
@@ -1527,6 +1646,7 @@ function AppContent() {
                 week: selectedTreadmillWeek,
                 sessionIndex: selectedTreadmillSession,
                 startedAt: treadmillStartedAtRef.current,
+                hr: hrAccRef.current?.summary() || null,
                 duration: treadmillElapsedRef.current + 1, // il secondo in corso è l'ultimo
                 calories: treadmillCaloriesRef.current,
                 distance: treadmillDistanceRef.current,
@@ -1667,7 +1787,7 @@ function AppContent() {
   const finishWorkoutAfterFeedback = useCallback(async () => {
     // Save workout to history with exercise details
     const workoutTitle = curr?.title || `Giorno ${day}`;
-    await addWorkoutHistory(day, elapsedTimeRef.current, workoutTitle, completedExercises, curr?.image || null);
+    await addWorkoutHistory(day, elapsedTimeRef.current, workoutTitle, completedExercises, curr?.image || null, hrAccRef.current?.summary() || null);
 
     // Update history state
     const history = await getWorkoutHistory(60);
@@ -1757,6 +1877,30 @@ function AppContent() {
     setCoachEnabled(newState);
     await setSetting('coachEnabled', newState);
   }, [coachEnabled]);
+
+  // ===== Battito cardiaco =====
+  useEffect(() => heartRateMonitor.subscribe(setHr), []);
+  const hrParams = hrProfile({
+    birthDate: userProfile?.birthDate,
+    weight: userProfile?.weight,
+    gender: userProfile?.gender,
+    hrRest: hrRestSetting,
+    hrMax: hrMaxSetting
+  });
+  hrProfileRef.current = hrParams;
+  const connectHeart = (opts) => heartRateMonitor.connect(opts);
+  const disconnectHeart = () => heartRateMonitor.disconnect();
+  // da chiamare all'inizio di ogni seduta
+  const resetHrSession = () => {
+    hrAccRef.current = createHrAccumulator(hrProfileRef.current);
+    hrHighRef.current = 0;
+  };
+  const saveHrSetting = (key, setter) => (raw) => {
+    const n = Math.round(Number(raw));
+    const value = Number.isFinite(n) && n > 0 ? n : null;
+    setter(value);
+    setSetting(key, value).catch(() => {});
+  };
 
   const toggleMusic = useCallback(async () => {
     const newState = !musicEnabled;
@@ -1938,6 +2082,7 @@ function AppContent() {
     });
     setCoachMessage(null);
     setCoachEndText(null);
+    resetHrSession();
     const { warmup, cooldown } = lightDay
       ? { warmup: null, cooldown: null }
       : selectWarmupCooldown(day, theme);
@@ -2007,6 +2152,7 @@ function AppContent() {
     setTestEntry(null);
     setPrevTestResults(null);
     setExtraNotice(null);
+    resetHrSession();
     coachRef.current = createCoach({ enabled: coachEnabled && family.coach === true, tone: 'normal', name: userProfile?.name || '' });
     setCoachMessage(null);
     setCoachEndText(null);
@@ -2030,9 +2176,12 @@ function AppContent() {
     const elapsed = elapsedTimeRef.current;
     if (session && (completedAll || elapsed >= 30)) {
       const weight = userProfile?.weight > 0 ? userProfile.weight : 70;
-      const calories = Math.round((session.met * 3.5 * weight) / 200 * (elapsed / 60));
+      const hrSum = hrAccRef.current?.summary() || null;
+      // con il battito collegato per gran parte della seduta le calorie vengono dal battito, altrimenti dalla tabella
+      const calories = hrCovers(hrSum, elapsed) ? hrSum.kcal : Math.round((session.met * 3.5 * weight) / 200 * (elapsed / 60));
       try {
         await saveExtraSession({
+          hr: hrSum,
           extraId: session.id,
           familyId: session.familyId,
           title: session.title,
@@ -2042,7 +2191,7 @@ function AppContent() {
           completed: completedAll
         });
         setExtraCompletedSessions(await getExtraSessions());
-        setExtraNotice({ kind: completedAll ? 'completed' : 'partial', title: session.title, duration: elapsed });
+        setExtraNotice({ kind: completedAll ? 'completed' : 'partial', title: session.title, duration: elapsed, hr: hrSum });
       } catch (error) {
         console.error('Errore nel salvataggio della sessione extra:', error);
       }
@@ -3674,6 +3823,50 @@ function AppContent() {
             )}
           </div>
 
+          {/* Battito cardiaco */}
+          <div className="card p-4 mb-4">
+            <h3 className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide mb-3">
+              Battito cardiaco
+            </h3>
+            {hr.status === 'unsupported' ? (
+              <p className="text-sm text-[var(--text-secondary)] leading-snug">
+                Questo browser non può collegarsi ai sensori Bluetooth. Usa Chrome su Android o su computer.
+              </p>
+            ) : (
+              <>
+                <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
+                <p className="text-xs text-[var(--text-secondary)] leading-snug mb-3">
+                  <strong>Xiaomi Smart Band:</strong> sulla band apri Impostazioni, poi “Condividi FC” (Share HR) e attivala. Poi tocca Collega e scegli la band.
+                  Con altri orologi cerca “Trasmetti frequenza cardiaca”. Va ricollegata a ogni allenamento.
+                </p>
+              </>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-medium">Battito a riposo</span>
+                <input
+                  type="number" inputMode="numeric" min="35" max="110"
+                  value={hrRestSetting ?? ''} placeholder={String(DEFAULT_HR_REST)}
+                  onChange={(e) => saveHrSetting('hrRest', setHrRestSetting)(e.target.value)}
+                  className="w-full mt-1 p-2 text-sm border border-[var(--border)] rounded-lg bg-[var(--surface)] text-[var(--text)]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium">Battito massimo</span>
+                <input
+                  type="number" inputMode="numeric" min="120" max="220"
+                  value={hrMaxSetting ?? ''} placeholder={String(hrParams.max)}
+                  onChange={(e) => saveHrSetting('hrMax', setHrMaxSetting)(e.target.value)}
+                  className="w-full mt-1 p-2 text-sm border border-[var(--border)] rounded-lg bg-[var(--surface)] text-[var(--text)]"
+                />
+              </label>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-2">
+              Il battito a riposo lo trovi in Mi Fitness o nell’app del tuo orologio. Il massimo è stimato dall’età ({hrParams.max} bpm):
+              se durante uno sforzo intenso vedi valori più alti, inserisci quello. Servono a calcolare zone, calorie e carico, che restano stime.
+            </p>
+          </div>
+
           {/* Audio Section */}
           <div className="card p-4 mb-4">
             <h3 className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide mb-3">
@@ -3972,6 +4165,7 @@ function AppContent() {
             {/* Show start button only if day can be started and not completed */}
             {canStartThisDay && !isDayCompleted && (
               <>
+                <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
                 <button onClick={startWorkout} className="btn-primary w-full mb-3">
                   {['light', 'recovery'].includes(curr?.image)
                     ? 'INIZIA'
@@ -4119,12 +4313,15 @@ function AppContent() {
                     ? 'Meno di 30 secondi di attività.'
                     : `${extraNotice.title} · ${formatTime(extraNotice.duration || 0)}${extraNotice.kind === 'partial' ? ' (parziale): ogni minuto conta.' : ' registrati nella tua settimana.'}`}
                 </p>
+                <HrSummary summary={extraNotice.hr} className="mt-2" />
               </div>
               <button onClick={() => setExtraNotice(null)} aria-label="Chiudi avviso" className="w-7 h-7 flex items-center justify-center flex-shrink-0 text-[var(--text-muted)]">
                 <CloseIcon />
               </button>
             </div>
           )}
+
+          <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
 
           {extraFamilies.map(family => (
             <div key={family.id} className="card p-4 mb-4">
@@ -4181,7 +4378,7 @@ function AppContent() {
                           <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full flex-shrink-0">parziale</span>
                         )}
                       </div>
-                      <span className="text-[var(--text-secondary)] flex-shrink-0">{formatTime(x.duration || 0)}</span>
+                      <span className="text-[var(--text-secondary)] flex-shrink-0">{formatTime(x.duration || 0)}{x.hr?.avg > 0 ? ` · ♥ ${x.hr.avg}` : ''}</span>
                     </div>
                   );
                 })}
@@ -4363,6 +4560,7 @@ function AppContent() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold">{copy[0]}</p>
                   <p className="text-xs text-[var(--text-secondary)] leading-snug">{copy[1]}</p>
+                  <HrSummary summary={treadmillNotice.hr} className="mt-2" />
                 </div>
                 <button onClick={() => setTreadmillNotice(null)} aria-label="Chiudi avviso" className="w-7 h-7 flex items-center justify-center flex-shrink-0 text-[var(--text-muted)]">
                   <CloseIcon />
@@ -4370,6 +4568,8 @@ function AppContent() {
               </div>
             );
           })()}
+
+          <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
 
           {/* Week Selector Card */}
           <div className="card p-4 mb-4 animate-slide-up">
@@ -4519,6 +4719,7 @@ function AppContent() {
                       coachRef.current = createCoach({ enabled: coachEnabled, tone: 'normal', name: userProfile?.name || '' });
                       setCoachMessage(null);
                       treadmillStartedAtRef.current = new Date().toISOString();
+                      resetHrSession();
                       setTreadmillNotice(null);
                       setShowTreadmillExitConfirm(false);
                       setTreadmillSegmentIndex(0);
@@ -4635,6 +4836,12 @@ function AppContent() {
                         </div>
                         <div className="flex items-center gap-1.5 text-[var(--text-secondary)] flex-shrink-0">
                           <span>{formatTime(s.duration || 0)}</span>
+                          {s.hr?.avg > 0 && (
+                            <>
+                              <span className="text-[var(--text-muted)]">·</span>
+                              <span>♥ {s.hr.avg}</span>
+                            </>
+                          )}
                           {s.distance > 0 && (
                             <>
                               <span className="text-[var(--text-muted)]">·</span>
@@ -4746,7 +4953,8 @@ function AppContent() {
           </div>
         )}
         {/* Top bar */}
-        <div className="p-3 flex justify-end flex-shrink-0">
+        <div className="p-3 flex items-center justify-end flex-shrink-0">
+          <div className="mr-auto"><HeartChip hr={hr} profile={hrParams} onConnect={connectHeart} /></div>
           <button
             onClick={requestTreadmillExit}
             aria-label="Termina sessione"
@@ -4944,6 +5152,7 @@ function AppContent() {
                   week: selectedTreadmillWeek,
                   sessionIndex: selectedTreadmillSession,
                   startedAt: treadmillStartedAtRef.current,
+                  hr: hrAccRef.current?.summary() || null,
                   duration: treadmillElapsedRef.current || treadmillTotalElapsed,
                   calories: treadmillCaloriesRef.current || treadmillCalories,
                   distance: treadmillDistanceRef.current || treadmillDistance,
@@ -4980,6 +5189,7 @@ function AppContent() {
             <div className="chip chip-dark">{getPhaseLabel()}</div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
+          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
@@ -5050,6 +5260,7 @@ function AppContent() {
       <div className="workout-screen bg-white text-[var(--text)] flex flex-col">
         {showExitConfirm && <ExitConfirmModal />}
         <div className="p-3 flex items-center justify-end flex-shrink-0">
+          <div className="mr-auto"><HeartChip hr={hr} profile={hrParams} onConnect={connectHeart} /></div>
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-[var(--surface-hover)] flex items-center justify-center border border-[var(--border)]"
@@ -5151,6 +5362,7 @@ function AppContent() {
             </div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
+          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
@@ -5300,6 +5512,7 @@ function AppContent() {
 
   // Done Screen
   if (screen === 'done') {
+    const doneHr = hrAccRef.current?.summary() || null;
     return (
       <div className="min-h-screen bg-success text-white flex items-center justify-center p-6">
         <div className="text-center animate-slide-up w-full max-w-sm">
@@ -5315,7 +5528,7 @@ function AppContent() {
 
           <div className="grid grid-cols-3 gap-3 mb-8">
             <div className="stat-card">
-              <div className="text-2xl font-bold">{extraSession ? Math.round((extraSession.met * 3.5 * (userProfile?.weight > 0 ? userProfile.weight : 70)) / 200 * (elapsedTime / 60)) : curr?.calories}</div>
+              <div className="text-2xl font-bold">{hrCovers(doneHr, elapsedTime) ? doneHr.kcal : extraSession ? Math.round((extraSession.met * 3.5 * (userProfile?.weight > 0 ? userProfile.weight : 70)) / 200 * (elapsedTime / 60)) : curr?.calories}</div>
               <div className="text-xs text-white/60">kcal</div>
             </div>
             <div className="stat-card">
@@ -5327,6 +5540,8 @@ function AppContent() {
               <div className="text-xs text-white/60">esercizi</div>
             </div>
           </div>
+
+          <HrSummary summary={doneHr} dark className="mb-8" />
 
           {/* Test di fase: confronto con il test precedente */}
           {curr?.image === 'test' && Object.keys(testResults).length > 0 && (

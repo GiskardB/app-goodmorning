@@ -222,7 +222,7 @@ export async function setCurrentDay(day) {
 
 // ============ History functions (profile-specific) ============
 
-export async function addWorkoutHistory(day, duration, workoutTitle, exerciseDetails, theme = null) {
+export async function addWorkoutHistory(day, duration, workoutTitle, exerciseDetails, theme = null, hr = null) {
   const db = await initDB();
   const profileId = await getActiveProfileId();
   await db.add('history', {
@@ -232,6 +232,7 @@ export async function addWorkoutHistory(day, duration, workoutTitle, exerciseDet
     workoutTitle,
     exerciseDetails,
     theme,
+    hr,
     completedAt: new Date().toISOString()
   });
 }
@@ -504,6 +505,7 @@ export async function saveTreadmillSession(programId, programName, week, duratio
     distance,
     completed,
     startedAt: extra.startedAt || null,   // identifica la sessione (evita doppioni al recupero)
+    hr: extra.hr || null,                 // riepilogo del battito, se un sensore era collegato
     recovered: extra.recovered || false,  // true se recuperata dopo una chiusura improvvisa dell'app
     date: extra.date || new Date().toISOString()
   });
@@ -529,7 +531,7 @@ export async function getTreadmillSessionsByProgram(programId) {
 
 // ============ Sessioni extra (cardio a corpo libero, pause attive, respiro) ============
 
-export async function saveExtraSession({ extraId, familyId, title, duration, calories = 0, countsAsActive = true, completed = true }) {
+export async function saveExtraSession({ extraId, familyId, title, duration, calories = 0, countsAsActive = true, completed = true, hr = null }) {
   const db = await initDB();
   const profileId = await getActiveProfileId();
   return await db.add('sessions', {
@@ -542,6 +544,7 @@ export async function saveExtraSession({ extraId, familyId, title, duration, cal
     calories,
     countsAsActive,
     completed,
+    hr,
     date: new Date().toISOString()
   });
 }

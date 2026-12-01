@@ -75,3 +75,8 @@ automatico dell'intensità, 7 programmi tapis roulant, libreria esercizi (157 vo
    (30 → 150), giorni di forza e giorni attivi; equilibrio nei giorni leggeri; indicazione di sforzo nei
    giorni di forza; statistiche del piano ripulite da tapis ed extra. Catalogo a 157 esercizi.
    Generatore `scripts/build-extras.mjs` → `public/extra_sessions.json`.
+19. **Battito cardiaco in tempo reale** via Web Bluetooth (`src/utils/heartRate.js`, `docs/BATTITO_CARDIACO.md`):
+   collegamento a smart band, orologi e fasce con profilo Heart Rate standard (Xiaomi Smart Band 10:
+   Impostazioni → Condividi FC). Battito e zona in diretta in tutti gli allenamenti, riepilogo a fine
+   seduta (media, massimo, carico, zone), calorie dal battito per corpo libero ed extra, avviso di
+   sicurezza vicino al massimo, ricollegamento automatico. Verificato con sensore simulato.
