@@ -80,3 +80,6 @@ automatico dell'intensità, 7 programmi tapis roulant, libreria esercizi (157 vo
    Impostazioni → Condividi FC). Battito e zona in diretta in tutti gli allenamenti, riepilogo a fine
    seduta (media, massimo, carico, zone), calorie dal battito per corpo libero ed extra, avviso di
    sicurezza vicino al massimo, ricollegamento automatico. Verificato con sensore simulato.
+   Aggiornamento: nella prova reale la Xiaomi Smart Band 10 non è comparsa nella ricerca Bluetooth. La
+   funzione è ora facoltativa e spenta di default (Impostazioni → Sensore cardio); calorie dal battito e
+   zone con nome (brucia grassi, aerobica…) restano disponibili per chi collega un sensore compatibile.

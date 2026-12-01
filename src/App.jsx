@@ -550,6 +550,7 @@ function AppContent() {
   const [hr, setHr] = useState(() => heartRateMonitor.snapshot());
   const [hrRestSetting, setHrRestSetting] = useState(null);   // battito a riposo inserito dall'utente
   const [hrMaxSetting, setHrMaxSetting] = useState(null);     // battito massimo inserito dall'utente
+  const [hrEnabled, setHrEnabled] = useState(false);          // sensore cardio: funzione facoltativa, spenta di default
   const hrAccRef = useRef(null);       // accumulatore della seduta in corso
   const hrProfileRef = useRef(null);
   const hrHighRef = useRef(0);         // secondi consecutivi vicino al massimo
@@ -961,6 +962,7 @@ function AppContent() {
         setCoachEnabled(savedCoachEnabled !== undefined ? savedCoachEnabled : true);
         setHrRestSetting((await getSetting('hrRest')) || null);
         setHrMaxSetting((await getSetting('hrMax')) || null);
+        setHrEnabled((await getSetting('hrEnabled')) === true);
 
         // Apply settings (use defaults if not set)
         setVoiceEnabled(savedVoiceEnabled !== undefined ? savedVoiceEnabled : true);
@@ -1907,6 +1909,14 @@ function AppContent() {
   hrProfileRef.current = hrParams;
   const connectHeart = (opts) => heartRateMonitor.connect(opts);
   const disconnectHeart = () => heartRateMonitor.disconnect();
+  // Con la funzione spenta chip e righe di collegamento non compaiono nelle schermate di allenamento
+  const hrUi = hrEnabled ? hr : { status: 'unsupported' };
+  const toggleHrEnabled = async () => {
+    const next = !hrEnabled;
+    setHrEnabled(next);
+    if (!next) heartRateMonitor.disconnect();
+    await setSetting('hrEnabled', next);
+  };
   // da chiamare all'inizio di ogni seduta
   const resetHrSession = () => {
     hrAccRef.current = createHrAccumulator(hrProfileRef.current);
@@ -3845,6 +3855,20 @@ function AppContent() {
             <h3 className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide mb-3">
               Battito cardiaco
             </h3>
+            <button onClick={toggleHrEnabled} className="w-full flex items-center justify-between py-1">
+              <div className="text-left">
+                <div className="font-medium text-sm">Sensore cardio</div>
+                <div className="text-xs text-[var(--text-secondary)]">Fascia toracica o orologio che trasmette il battito via Bluetooth</div>
+              </div>
+              <div className={`w-11 h-6 flex-shrink-0 ml-3 rounded-full transition-colors flex items-center ${
+                hrEnabled ? 'bg-[var(--primary)]' : 'bg-[var(--border)]'
+              }`}>
+                <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform mx-1 ${
+                  hrEnabled ? 'translate-x-5' : ''
+                }`} />
+              </div>
+            </button>
+            {hrEnabled && (<div className="mt-3">
             {hr.status === 'unsupported' ? (
               <p className="text-sm text-[var(--text-secondary)] leading-snug">
                 Questo browser non può collegarsi ai sensori Bluetooth. Usa Chrome su Android o su computer.
@@ -3853,8 +3877,8 @@ function AppContent() {
               <>
                 <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
                 <ol className="text-xs text-[var(--text-secondary)] leading-snug mb-3 list-decimal pl-4 space-y-1">
-                  <li><strong>Sulla band</strong> (Xiaomi Smart Band): Impostazioni, poi “Condividi FC” (Share HR), attivala e lascia aperta quella schermata.</li>
-                  <li><strong>Qui</strong> tocca Collega e scegli la band dall’elenco. Se l’elenco resta vuoto, usa “Mostra tutti i dispositivi”.</li>
+                  <li><strong>Sul sensore</strong> attiva la trasmissione del battito (sugli orologi: “Trasmetti frequenza cardiaca”; sulle band Xiaomi: “Condividi FC”). Le fasce toraciche trasmettono da sole.</li>
+                  <li><strong>Qui</strong> tocca Collega e scegli il sensore dall’elenco. Se l’elenco resta vuoto, usa “Mostra tutti i dispositivi”.</li>
                   <li>Se non compare nemmeno così: Bluetooth e posizione del telefono accesi, e a Chrome il permesso “Dispositivi nelle vicinanze”.</li>
                 </ol>
               </>
@@ -3896,6 +3920,7 @@ function AppContent() {
               Brucia grassi: sforzo comodo, il corpo usa in proporzione più grassi. Aerobica: allena cuore e fiato.
               Per dimagrire contano comunque le calorie totali, non la zona.
             </p>
+            </div>)}
           </div>
 
           {/* Audio Section */}
@@ -4196,7 +4221,7 @@ function AppContent() {
             {/* Show start button only if day can be started and not completed */}
             {canStartThisDay && !isDayCompleted && (
               <>
-                <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
+                <HeartConnectRow hr={hrUi} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
                 <button onClick={startWorkout} className="btn-primary w-full mb-3">
                   {['light', 'recovery'].includes(curr?.image)
                     ? 'INIZIA'
@@ -4352,7 +4377,7 @@ function AppContent() {
             </div>
           )}
 
-          <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
+          <HeartConnectRow hr={hrUi} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
 
           {extraFamilies.map(family => (
             <div key={family.id} className="card p-4 mb-4">
@@ -4600,7 +4625,7 @@ function AppContent() {
             );
           })()}
 
-          <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
+          <HeartConnectRow hr={hrUi} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-4" />
 
           {/* Week Selector Card */}
           <div className="card p-4 mb-4 animate-slide-up">
@@ -4985,7 +5010,7 @@ function AppContent() {
         )}
         {/* Top bar */}
         <div className="p-3 flex items-center justify-end flex-shrink-0">
-          <div className="mr-auto"><HeartChip hr={hr} profile={hrParams} onConnect={connectHeart} /></div>
+          <div className="mr-auto"><HeartChip hr={hrUi} profile={hrParams} onConnect={connectHeart} /></div>
           <button
             onClick={requestTreadmillExit}
             aria-label="Termina sessione"
@@ -5223,7 +5248,7 @@ function AppContent() {
             <div className="chip chip-dark">{getPhaseLabel()}</div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
-          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
+          <HeartChip hr={hrUi} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
@@ -5294,7 +5319,7 @@ function AppContent() {
       <div className="workout-screen bg-white text-[var(--text)] flex flex-col">
         {showExitConfirm && <ExitConfirmModal />}
         <div className="p-3 flex items-center justify-end flex-shrink-0">
-          <div className="mr-auto"><HeartChip hr={hr} profile={hrParams} onConnect={connectHeart} /></div>
+          <div className="mr-auto"><HeartChip hr={hrUi} profile={hrParams} onConnect={connectHeart} /></div>
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-[var(--surface-hover)] flex items-center justify-center border border-[var(--border)]"
@@ -5396,7 +5421,7 @@ function AppContent() {
             </div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
-          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
+          <HeartChip hr={hrUi} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"

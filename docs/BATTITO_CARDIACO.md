@@ -2,6 +2,15 @@
 
 _Dicembre 2026. Codice: `src/utils/heartRate.js`, integrazione in `src/App.jsx`._
 
+## Stato (dicembre 2026)
+- **Funzione facoltativa, spenta di default.** Si attiva da Impostazioni → Battito cardiaco → "Sensore cardio".
+  Da spenta non compare nessun pulsante di collegamento nelle schermate di allenamento.
+- **Prova reale con Xiaomi Smart Band 10 non riuscita**: la band non è comparsa nell'elenco dei dispositivi
+  di Chrome, né con i filtri né con l'elenco completo. Non è stato accertato se la band stesse davvero
+  trasmettendo ("Condividi FC") né verificato con uno scanner Bluetooth generico. Il resto è stato provato
+  solo con un sensore simulato che emette il profilo standard.
+- Resta utilizzabile con sensori che pubblicizzano il profilo Heart Rate, come le fasce toraciche.
+
 ## Come funziona
 L'app è una web app: l'unico modo per ricevere dati in tempo reale è il **Web Bluetooth** del browser
 (Chrome su Android e su computer; non disponibile su iPhone). Il sensore deve trasmettere il battito
