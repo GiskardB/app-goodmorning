@@ -38,7 +38,7 @@ import ProfileScreen from './components/profile/ProfileScreen';
 import { adaptWorkoutToReadiness } from './utils/workoutAdaptation';
 import { getReadinessLevel } from './utils/calculations';
 import { createCoach, runMilestone, isHoldExercise, COACH_SHOW_SECONDS } from './utils/coach';
-import { heartRateMonitor, hrProfile, hrZone, hrReserve, HR_ZONES, createHrAccumulator, hrCovers, loadLabel, DEFAULT_HR_REST } from './utils/heartRate';
+import { heartRateMonitor, hrProfile, hrZone, hrZoneRanges, hrReserve, hrKcalPerSecond, HR_ZONES, createHrAccumulator, hrCovers, loadLabel, DEFAULT_HR_REST } from './utils/heartRate';
 import { DISCLAIMER_TITLE, DISCLAIMER_INTRO, DISCLAIMER_POINTS } from './utils/disclaimer';
 
 // Day to focus mapping (from GUIDA_MAPPATURA_WARMUP_COOLDOWN.md)
@@ -354,7 +354,7 @@ const IntensityBars = ({ level = 0, className = '' }) => (
   </span>
 );
 // Battito in diretta: valore e zona, oppure pulsante per collegare smart band, orologio o fascia
-const HeartChip = ({ hr, profile, dark = false, onConnect }) => {
+const HeartChip = ({ hr, profile, dark = false, onConnect, kcal = null }) => {
   if (!hr || hr.status === 'unsupported') return null;
   const base = dark ? 'bg-white/15 text-white' : 'bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border)]';
   if (hr.status === 'connected' && hr.bpm) {
@@ -364,11 +364,12 @@ const HeartChip = ({ hr, profile, dark = false, onConnect }) => {
         <span style={{ color: zone.color }} aria-hidden="true">♥</span>
         <span>{hr.bpm}</span>
         <span className="text-[10px] font-medium opacity-80">{zone.label}</span>
+        {kcal > 0 && <span className="text-[10px] font-medium opacity-80">· {kcal} kcal</span>}
       </div>
     );
   }
   const busy = hr.status === 'connecting' || hr.status === 'reconnecting';
-  const label = hr.status === 'connecting' ? 'Collegamento…' : hr.status === 'reconnecting' ? 'Ricollegamento…' : hr.status === 'connected' ? 'In attesa del battito…' : 'Collega battito';
+  const label = hr.status === 'connecting' ? 'Collegamento…' : hr.status === 'reconnecting' ? 'Ricollegamento…' : hr.status === 'connected' ? (hr.noData ? 'Nessun battito dalla band' : 'In attesa del battito…') : 'Collega battito';
   return (
     <button onClick={() => onConnect()} disabled={busy || hr.status === 'connected'} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${base}`}>
       <span aria-hidden="true">♥</span>{label}
@@ -402,10 +403,21 @@ const HeartConnectRow = ({ hr, onConnect, onDisconnect, className = '' }) => {
         )}
       </div>
       {hr.status === 'error' && (
+        <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-2">{hr.error}</p>
+      )}
+      {connected && hr.noData && (
         <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-2">
-          {hr.error}{' '}
+          La band è collegata ma non invia il battito. Sulla band apri Impostazioni, attiva “Condividi FC” e tieni aperta quella schermata.
+        </p>
+      )}
+      {!connected && !busy && (
+        <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-2">
+          La band non compare nell’elenco?{' '}
           <button onClick={() => onConnect({ showAll: true })} className="font-semibold text-[var(--primary)]">Mostra tutti i dispositivi</button>
         </p>
+      )}
+      {hr.status === 'error' && hr.detail && (
+        <p className="text-[10px] text-[var(--text-muted)] leading-snug mt-1 break-words">Dettaglio tecnico: {hr.detail}</p>
       )}
     </div>
   );
@@ -413,7 +425,7 @@ const HeartConnectRow = ({ hr, onConnect, onDisconnect, className = '' }) => {
 
 // Riepilogo del battito di una seduta: media, massimo, carico e tempo nelle zone
 const HrSummary = ({ summary, dark = false, className = '' }) => {
-  if (!summary) return null;
+  if (!summary || summary.zoneSeconds?.length !== HR_ZONES.length) return null;
   const total = summary.zoneSeconds.reduce((a, b) => a + b, 0) || 1;
   const muted = dark ? 'text-white/70' : 'text-[var(--text-muted)]';
   return (
@@ -1671,8 +1683,11 @@ function AppContent() {
         setTreadmillCalories(() => {
           const segments = getTreadmillSession(selectedTreadmillProgram, selectedTreadmillWeek, selectedTreadmillSession, treadmillIncline !== false)?.segments || [];
           const currentSeg = segments[treadmillSegmentIndex];
-          // Accumulate as float, round only for display/saving
-          treadmillCaloriesFloatRef.current += treadmillKcalPerSecond(currentSeg, userProfile?.weight);
+          // Con il battito collegato le calorie seguono lo sforzo reale; altrimenti velocità e pendenza del piano
+          const liveBpm = heartRateMonitor.fresh() ? heartRateMonitor.bpm : null;
+          treadmillCaloriesFloatRef.current += liveBpm
+            ? hrKcalPerSecond(liveBpm, hrProfileRef.current)
+            : treadmillKcalPerSecond(currentSeg, userProfile?.weight);
           const rounded = Math.round(treadmillCaloriesFloatRef.current);
           treadmillCaloriesRef.current = rounded;
           return rounded;
@@ -1884,6 +1899,8 @@ function AppContent() {
     birthDate: userProfile?.birthDate,
     weight: userProfile?.weight,
     gender: userProfile?.gender,
+    height: userProfile?.height,
+    experience: userProfile?.experience,
     hrRest: hrRestSetting,
     hrMax: hrMaxSetting
   });
@@ -3835,10 +3852,11 @@ function AppContent() {
             ) : (
               <>
                 <HeartConnectRow hr={hr} onConnect={connectHeart} onDisconnect={disconnectHeart} className="mb-3" />
-                <p className="text-xs text-[var(--text-secondary)] leading-snug mb-3">
-                  <strong>Xiaomi Smart Band:</strong> sulla band apri Impostazioni, poi “Condividi FC” (Share HR) e attivala. Poi tocca Collega e scegli la band.
-                  Con altri orologi cerca “Trasmetti frequenza cardiaca”. Va ricollegata a ogni allenamento.
-                </p>
+                <ol className="text-xs text-[var(--text-secondary)] leading-snug mb-3 list-decimal pl-4 space-y-1">
+                  <li><strong>Sulla band</strong> (Xiaomi Smart Band): Impostazioni, poi “Condividi FC” (Share HR), attivala e lascia aperta quella schermata.</li>
+                  <li><strong>Qui</strong> tocca Collega e scegli la band dall’elenco. Se l’elenco resta vuoto, usa “Mostra tutti i dispositivi”.</li>
+                  <li>Se non compare nemmeno così: Bluetooth e posizione del telefono accesi, e a Chrome il permesso “Dispositivi nelle vicinanze”.</li>
+                </ol>
               </>
             )}
             <div className="grid grid-cols-2 gap-3">
@@ -3864,6 +3882,19 @@ function AppContent() {
             <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-2">
               Il battito a riposo lo trovi in Mi Fitness o nell’app del tuo orologio. Il massimo è stimato dall’età ({hrParams.max} bpm):
               se durante uno sforzo intenso vedi valori più alti, inserisci quello. Servono a calcolare zone, calorie e carico, che restano stime.
+            </p>
+            <p className="text-xs font-medium mt-4 mb-1.5">Le tue zone</p>
+            <div className="space-y-1">
+              {hrZoneRanges(hrParams).map(z => (
+                <div key={z.id} className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full" style={{ background: z.color }} />{z.label}</span>
+                  <span className="text-[var(--text-secondary)]">{z.from}-{z.to} bpm</span>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-2">
+              Brucia grassi: sforzo comodo, il corpo usa in proporzione più grassi. Aerobica: allena cuore e fiato.
+              Per dimagrire contano comunque le calorie totali, non la zona.
             </p>
           </div>
 
@@ -4969,6 +5000,9 @@ function AppContent() {
           <div className="bg-[var(--surface-hover)] rounded-xl px-5 py-2 text-center">
             <span className="text-2xl font-bold">{treadmillCalories}</span>
             <span className="text-sm text-[var(--text-muted)] ml-1">kcal</span>
+            {hr.status === 'connected' && hr.bpm && (
+              <div className="text-[9px] text-[var(--text-muted)] leading-none mt-0.5">dal battito</div>
+            )}
           </div>
           <div className="bg-[var(--surface-hover)] rounded-xl px-5 py-2 text-center">
             <span className="text-2xl font-bold">{treadmillDistance.toFixed(2)}</span>
@@ -5189,7 +5223,7 @@ function AppContent() {
             <div className="chip chip-dark">{getPhaseLabel()}</div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
-          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} />
+          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
@@ -5362,7 +5396,7 @@ function AppContent() {
             </div>
             {import.meta.env.DEV && phaseCode && <span className="text-[10px] text-white/60 mt-1 ml-1">{phaseCode}</span>}
           </div>
-          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} />
+          <HeartChip hr={hr} profile={hrParams} dark onConnect={connectHeart} kcal={hrAccRef.current ? Math.round(hrAccRef.current.kcal) : null} />
           <button
             onClick={handleExitClick}
             className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
